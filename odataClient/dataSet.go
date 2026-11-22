@@ -101,47 +101,25 @@ func (options ODataQueryOptions) ApplyArguments(defaultFilter string, values url
 		}
 	}
 
-	if values.Has(ORDERBY) {
-		// Make sure id is quoted.
-		// Make sure fields are properly quoted if required
-		fields := strings.Split(values.Get(ORDERBY), COMMA)
-		for i, f := range fields {
-
-			// Trim any leading or trailing whitespace from the field
-			f = strings.TrimSpace(f)
-			f = strings.ReplaceAll(f, SPACE+SPACE, SPACE)
-
-			// Handle asc|desc suffixes
-			if strings.Contains(f, SPACE) {
-				fo := strings.Split(f, SPACE)
-				if options.Quoted {
-					f = quote(fo[0])
-				} else {
-					f = fo[0]
-				}
-				f = f + SPACE + fo[1]
-				fields[i] = f
-				continue
-			}
-
-			// Quote the ID field if present
-			if strings.EqualFold(f, ID) {
-				f = quote(f)
-				fields[i] = f
-				continue
-			}
-
-			// Quote the field if required
-			if options.Quoted && !isQuoted(f) {
-				f = quote(f)
-				fields[i] = f
-				continue
-			}
-
-			fields[i] = f
+	options.OrderBy = values.Get(ORDERBY)
+	orderedFields := values[ORDERBY]
+	for i, f := range orderedFields {
+		o := ``
+		if strings.Contains(f, " ") {
+			f = strings.ReplaceAll(f, "  ", " ")
+			fo := strings.Fields(f)
+			f = fo[0]
+			o = fmt.Sprintf(` %s`, fo[1])
 		}
-		options.OrderBy = strings.Join(fields, COMMA)
+		if !strings.HasPrefix(f, `"`) && !strings.HasSuffix(f, `"`) && options.Quoted {
+			f = fmt.Sprintf(`"%s"`, f)
+		}
+		if strings.EqualFold(f, `id`) {
+			f = fmt.Sprintf(`"%s"`, f)
+		}
+		orderedFields[i] = f + o
 	}
+	options.OrderBy = strings.Join(orderedFields, COMMA)
 
 	options.Count = values.Get(COUNT)
 	options.Top = values.Get(TOP)
@@ -301,7 +279,7 @@ func (dataSet odataDataSet[ModelT, Def]) Single(id string, options ODataQueryOpt
 	if err != nil {
 		return responseModel, err
 	}
-	responseData, err := executeHttpRequest[ModelT](*dataSet.client, request)
+	responseData, err := executeHttpRequest[ModelT](dataSet.client, request)
 	if err != nil {
 		return responseModel, err
 	}
@@ -322,7 +300,7 @@ func (dataSet odataDataSet[ModelT, Def]) SingleValue(id string, options ODataQue
 	if err != nil {
 		return responseModel, err
 	}
-	responseData, err := executeHttpRequest[apiSingleResponse[ModelT]](*dataSet.client, request)
+	responseData, err := executeHttpRequest[apiSingleResponse[ModelT]](dataSet.client, request)
 	if err != nil {
 		return responseModel, err
 	}
@@ -337,77 +315,87 @@ func (dataSet odataDataSet[ModelT, Def]) List(options ODataQueryOptions) (<-chan
 	errs := make(chan error)
 
 	go func() {
-		function := "odataClient.List"
-		stack := []string{function}
-		requestUrl := fmt.Sprintf("%s?%s",
-			dataSet.getCollectionUrl(),
-			options.ToQueryString())
-		for requestUrl != "" {
-			request, err := http.NewRequest("GET", requestUrl, nil)
-			if err != nil {
-				e := extract(err)
-				message := e.Message
-				if message == "" {
-					message = http.StatusText(e.ErrorNo)
+		defer close(models)
+		var result Result
+		var pages [][]ModelT
+		fetchPages := func() bool {
+			defer close(errs)
+			function := "odataClient.List"
+			stack := []string{function}
+			requestUrl := fmt.Sprintf("%s?%s",
+				dataSet.getCollectionUrl(),
+				options.ToQueryString())
+			for requestUrl != "" {
+				request, err := http.NewRequest("GET", requestUrl, nil)
+				if err != nil {
+					e := extract(err)
+					message := e.Message
+					if message == "" {
+						message = http.StatusText(e.ErrorNo)
+					}
+					newRequestError := Error{
+						Attempted: `http.NewRequest GET`,
+						Details:   e.Details,
+						ErrorNo:   e.ErrorNo,
+						Exit:      "011c30ea873f",
+						Function:  function,
+						// InnerErr:   err,
+						Message:    message,
+						RequestUrl: requestUrl,
+						Stack:      append(stack, e.Stack...),
+					}
+					errs <- newRequestError
+					return false
 				}
-				newRequestError := Error{
-					Attempted: `http.NewRequest GET`,
-					Details:   e.Details,
-					ErrorNo:   e.ErrorNo,
-					Exit:      "011c30ea873f",
-					Function:  function,
-					// InnerErr:   err,
-					Message:    message,
-					RequestUrl: requestUrl,
-					Stack:      append(stack, e.Stack...),
+				responseData, err := executeHttpRequest[apiMultiResponse[ModelT]](dataSet.client, request)
+				if err != nil {
+					e := extract(err)
+					executeHttpRequestError := Error{
+						Attempted: "executeHttpRequest",
+						Code:      e.Code,
+						Details:   e.Details,
+						ErrorNo:   e.ErrorNo,
+						Exit:      "c4e7372bf4c8",
+						Function:  "odataClient.List: Anonymous",
+						// InnerErr:   err,
+						Message:    e.Message,
+						RequestUrl: requestUrl,
+						Stack:      append(stack, e.Stack...),
+					}
+					errs <- executeHttpRequestError
+					return false
 				}
-				errs <- newRequestError
-				close(meta)
-				close(models)
-				close(errs)
-				return
+				if len(pages) == 0 {
+					result.Context = responseData.Context
+					if options.Count == "true" {
+						result.Count = responseData.Count
+					}
+					result.Model = dataSet.modelDefinition.Url()
+					result.NextLink = responseData.NextLink
+				}
+				pages = append(pages, responseData.Value)
+				if len(responseData.Value) < dataSet.client.defaultPageSize {
+					break
+				}
+				requestUrl = responseData.NextLink
 			}
-			responseData, err := executeHttpRequest[apiMultiResponse[ModelT]](*dataSet.client, request)
-			if err != nil {
-				e := extract(err)
-				executeHttpRequestError := Error{
-					Attempted: "executeHttpRequest",
-					Code:      e.Code,
-					Details:   e.Details,
-					ErrorNo:   e.ErrorNo,
-					Exit:      "c4e7372bf4c8",
-					Function:  "odataClient.List: Anonymous",
-					// InnerErr:   err,
-					Message:    e.Message,
-					RequestUrl: requestUrl,
-					Stack:      append(stack, e.Stack...),
-				}
-				errs <- executeHttpRequestError
-				close(meta)
-				close(models)
-				close(errs)
-				return
-			}
-			close(errs) // defer(errs) was blocking.
+			return true
+		}
 
-			result := Result{}
-			result.Context = responseData.Context
-			if options.Count == "true" {
-				result.Count = responseData.Count
+		// Finish the error stream before sending metadata, and close metadata
+		// before sending models so callers can drain the channels in order.
+		func() {
+			defer close(meta)
+			if !fetchPages() {
+				pages = nil
+				return
 			}
-			result.Model = dataSet.modelDefinition.Url()
-			result.NextLink = responseData.NextLink
 			meta <- result
-			close(meta)
-			for _, model := range responseData.Value {
+		}()
+		for _, page := range pages {
+			for _, model := range page {
 				models <- model
 			}
-
-			defer close(models)
-			if len(responseData.Value) < dataSet.client.defaultPageSize {
-				return
-			}
-			requestUrl = responseData.NextLink
 		}
 	}()
 
@@ -483,19 +471,6 @@ func findFieldByJSONTag(dataType reflect.Type, jsonTag string) (reflect.StructFi
 	return reflect.StructField{}, false
 }
 
-// isQuoted checks if a string is enclosed in double quotes.
-func isQuoted(s string) bool {
-	return strings.HasPrefix(s, "\"") && strings.HasSuffix(s, "\"")
-}
-
-// quote adds double quotes around a string if it is not already quoted.
-func quote(s string) string {
-	if !isQuoted(s) {
-		return `"` + s + `"`
-	}
-	return s
-}
-
 // StructListToInterface converts a list of structs to an interface
 func StructListToInterface(data interface{}, fields []string) (interface{}, error) {
 	return StructListToMapList(data, fields)
@@ -551,7 +526,7 @@ func (dataSet odataDataSet[ModelT, Def]) Insert(model ModelT, fields []string) (
 	request.Header.Set("Content-Type", "application/json;odata.metadata=minimal")
 	request.Header.Set("Prefer", "return=representation")
 
-	return executeHttpRequest[ModelT](*dataSet.client, request)
+	return executeHttpRequest[ModelT](dataSet.client, request)
 }
 
 // Update a model in the API
@@ -574,7 +549,7 @@ func (dataSet odataDataSet[ModelT, Def]) Update(id string, model ModelT, fields 
 	request.Header.Set("Content-Type", "application/json;odata.metadata=minimal")
 	request.Header.Set("Prefer", "return=representation")
 
-	return executeHttpRequest[ModelT](*dataSet.client, request)
+	return executeHttpRequest[ModelT](dataSet.client, request)
 }
 
 // Delete a model from the API
@@ -610,7 +585,7 @@ func (dataSet odataDataSet[ModelT, Def]) DeleteByFilter(options ODataQueryOption
 	if err != nil {
 		return err
 	}
-	_, err = executeHttpRequest[apiDeleteResponse[ModelT]](*dataSet.client, request)
+	_, err = executeHttpRequest[apiDeleteResponse[ModelT]](dataSet.client, request)
 	if err != nil {
 		return err
 	}
@@ -642,7 +617,7 @@ func (dataSet odataDataSet[ModelT, Def]) UpdateByFilter(model ModelT, fields []s
 	request.Header.Set("Content-Type", "application/json;odata.metadata=minimal")
 	request.Header.Set("Prefer", "return=representation")
 
-	_, err = executeHttpRequest[apiUpdateResponse[ModelT]](*dataSet.client, request)
+	_, err = executeHttpRequest[apiUpdateResponse[ModelT]](dataSet.client, request)
 	if err != nil {
 		return err
 	}

@@ -165,6 +165,78 @@ func TestOdataDataSet_List(t *testing.T) {
 	}, got)
 }
 
+func TestOdataDataSet_ListPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{
+		{name: "success"},
+		{name: "second page fails", fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/People":
+					_ = json.NewEncoder(w).Encode(apiMultiResponse[testModel]{
+						NextLink: "http://" + r.Host + "/next",
+						Value:    []testModel{{Id: 1}},
+					})
+				case "/next":
+					if tc.fail {
+						http.Error(w, "page unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(apiMultiResponse[testModel]{
+						Value: []testModel{{Id: 2}},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client := New(server.URL)
+			client.(*oDataClient).defaultPageSize = 1
+			meta, models, errs := newTestModelDefinition(client).DataSet().List(ODataQueryOptions{})
+			type listResult struct {
+				metadata []Result
+				ids      []int
+				errs     []error
+			}
+			done := make(chan listResult, 1)
+			go func() {
+				var result listResult
+				for err := range errs {
+					result.errs = append(result.errs, err)
+				}
+				for item := range meta {
+					result.metadata = append(result.metadata, item)
+				}
+				for model := range models {
+					result.ids = append(result.ids, model.Id)
+				}
+				done <- result
+			}()
+
+			select {
+			case result := <-done:
+				if tc.fail {
+					require.Len(t, result.errs, 1)
+					assert.Empty(t, result.metadata)
+					assert.Empty(t, result.ids)
+					return
+				}
+				require.Empty(t, result.errs)
+				require.Len(t, result.metadata, 1)
+				assert.Equal(t, server.URL+"/next", result.metadata[0].NextLink)
+				assert.Equal(t, []int{1, 2}, result.ids)
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out draining List channels in order")
+			}
+		})
+	}
+}
+
 func Test_Insert(t *testing.T) {
 	testServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/People" {
