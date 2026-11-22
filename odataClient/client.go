@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 type oDataClient struct {
 	baseUrl         string
+	headersMu       sync.RWMutex
 	headers         map[string]string
 	httpClient      *http.Client
 	defaultPageSize int
@@ -20,7 +22,7 @@ type Error struct {
 	Attempted  string   `json:"attempted,omitempty"`
 	Body       any      `json:"body"`
 	Code       string   `json:"code,omitempty"`
-	Details    any      `json:"detail,omitempty"`
+	Details    any      `json:"details,omitempty"`
 	ErrorNo    int      `json:"errorNo,omitempty"`
 	Exit       string   `json:"exit,omitempty"`
 	Function   string   `json:"function,omitempty"`
@@ -118,6 +120,8 @@ func New(baseUrl string) ODataClient {
 
 // AddHeader will add a custom HTTP Header to the API requests
 func (client *oDataClient) AddHeader(key string, value string) {
+	client.headersMu.Lock()
+	defer client.headersMu.Unlock()
 	client.headers[strings.ToLower(key)] = value
 }
 
@@ -143,16 +147,28 @@ func extract(err any) Error {
 	return out
 }
 
-func (client oDataClient) mapHeadersToRequest(req *http.Request) {
+func (client *oDataClient) mapHeadersToRequest(req *http.Request) {
+	client.headersMu.RLock()
+	defer client.headersMu.RUnlock()
 	for key, value := range client.headers {
 		req.Header.Set(key, value)
 	}
 }
 
-func executeHttpRequest[T any](client oDataClient, req *http.Request) (T, error) {
+func executeHttpRequest[T any](client *oDataClient, req *http.Request) (T, error) {
 
 	function := `executeHttpRequest`
 	stack := []string{function}
+	host := client.baseUrl
+	if host == "" || host == "/" {
+		var responseData T
+		return responseData, Error{
+			Details:  `baseUrl is not set`,
+			ErrorNo:  http.StatusBadRequest,
+			Exit:     "03f2468ff056",
+			InnerErr: nil,
+		}
+	}
 	link := getFullURL(req)
 
 	client.mapHeadersToRequest(req)
