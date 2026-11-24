@@ -44,6 +44,9 @@ remove:
 starting:
 	@echo "Starting."
 
-version:
-	@echo "Showing versions using 'git tag -n1'"
-	@git tag -n1
+tag:
+	version=$$(cat git.describe.txt) && git tag -a "$$version" -F git.message.txt
+
+versions:
+	@echo "Showing versions using 'git tag -n1 --sort=-version:refname'"
+	@git tag -n1 --sort=-version:refname | head -n 5
