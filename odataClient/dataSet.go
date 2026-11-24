@@ -101,26 +101,29 @@ func (options ODataQueryOptions) ApplyArguments(defaultFilter string, values url
 		}
 	}
 
-	options.OrderBy = values.Get(ORDERBY)
-	orderedFields := values[ORDERBY]
-	for i, f := range orderedFields {
-		o := ``
-		if strings.Contains(f, " ") {
-			f = strings.ReplaceAll(f, "  ", " ")
-			fo := strings.Fields(f)
-			f = fo[0]
-			o = fmt.Sprintf(` %s`, fo[1])
+	options.OrderBy = strings.TrimSpace(values.Get(ORDERBY))
+	if options.OrderBy != NOTHING {
+		orderedFields := strings.Split(options.OrderBy, COMMA)
+		for i, f := range orderedFields {
+			o := ``
+			f = strings.TrimSpace(f)
+			if strings.Contains(f, " ") {
+				f = strings.ReplaceAll(f, "  ", " ")
+				fo := strings.Fields(f)
+				f = fo[0]
+				o = fmt.Sprintf(` %s`, fo[1])
+			}
+			if (!strings.HasPrefix(f, `"`) || !strings.HasSuffix(f, `"`)) && options.Quoted {
+				f = strings.Trim(f, `"`)
+				f = fmt.Sprintf(`"%s"`, f)
+			}
+			if strings.EqualFold(f, `id`) {
+				f = fmt.Sprintf(`"%s"`, f)
+			}
+			orderedFields[i] = f + o
 		}
-		if !strings.HasPrefix(f, `"`) && !strings.HasSuffix(f, `"`) && options.Quoted {
-			f = fmt.Sprintf(`"%s"`, f)
-		}
-		if strings.EqualFold(f, `id`) {
-			f = fmt.Sprintf(`"%s"`, f)
-		}
-		orderedFields[i] = f + o
+		options.OrderBy = strings.Join(orderedFields, COMMA)
 	}
-	options.OrderBy = strings.Join(orderedFields, COMMA)
-
 	options.Count = values.Get(COUNT)
 	options.Top = values.Get(TOP)
 	options.Skip = values.Get(SKIP)
