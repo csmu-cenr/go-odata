@@ -47,6 +47,11 @@ starting:
 tag:
 	version=$$(cat git.describe.txt) && git tag -a "$$version" -F git.message.txt
 
+tags: versions
+
+timestamp:
+	date -u '+%Y%m%d %H%M%S utc' > timestamp.txt
+		
 versions:
 	@echo "Showing versions using 'git tag -n1 --sort=-version:refname'"
 	@git tag -n1 --sort=-version:refname | head -n 5

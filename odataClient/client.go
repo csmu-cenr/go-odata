@@ -175,12 +175,18 @@ func executeHttpRequest[T any](client *oDataClient, req *http.Request) (T, error
 	response, err := client.httpClient.Do(req)
 	var responseData T
 	if err != nil {
+		var statusCode int = http.StatusInternalServerError
+		if response != nil {
+			statusCode = response.StatusCode
+		}
 		httpClientDoError := Error{
 			Attempted:  "client.httpClient.Do(req)",
-			ErrorNo:    response.StatusCode,
+			Details:    err.Error(),
+			ErrorNo:    statusCode,
 			Exit:       "5e1cfbe5d9a3",
 			Function:   function,
 			InnerErr:   err,
+			Message:    http.StatusText(statusCode),
 			RequestUrl: link,
 			Stack:      stack,
 		}
