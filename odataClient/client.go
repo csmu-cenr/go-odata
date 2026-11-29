@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 type oDataClient struct {
@@ -59,7 +60,7 @@ type ODataQueryOptions struct {
 	ODataEtag           string `json:"odataEtag,omitempty"`
 	ODataId             string `json:"odataId,omitempty"`
 	ODataReadLink       string `json:"odataReadLink,omitempty"`
-	TimeOut             int    `json:"timeOut"`
+	Timeout             int    `json:"timeout"`
 }
 
 func (o *ODataQueryOptions) Fields() []string {
@@ -99,7 +100,15 @@ func (client *oDataClient) ODataQueryOptions() ODataQueryOptions {
 	return ODataQueryOptions{}
 }
 
+const defaultTimeout = 30 * time.Second
+
 func New(baseUrl string) ODataClient {
+	return NewWithTimeOut(baseUrl, defaultTimeout)
+}
+
+// NewWithTimeOut creates a client with an overall HTTP timeout per request.
+// A zero timeout disables the HTTP client's time limit.
+func NewWithTimeOut(baseUrl string, timeout time.Duration) ODataClient {
 	client := &oDataClient{
 		baseUrl: strings.TrimRight(baseUrl, "/") + "/",
 		headers: map[string]string{
@@ -113,6 +122,7 @@ func New(baseUrl string) ODataClient {
 	httpTransport := &http.Transport{}
 	client.httpClient = &http.Client{
 		Transport: httpTransport,
+		Timeout:   timeout,
 	}
 
 	return client

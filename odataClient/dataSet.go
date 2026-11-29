@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Uffe-Code/go-odata/internal/x/slicesx"
@@ -167,6 +168,14 @@ func (options ODataQueryOptions) ApplyArguments(defaultFilter string, values url
 		options.Format = "json"
 	} else {
 		options.Format = format
+	}
+
+	timeoutText := values.Get(TIMEOUT)
+	if timeoutText != NOTHING {
+		timeout, err := strconv.Atoi(timeoutText)
+		if err == nil {
+			options.Timeout = timeout
+		}
 	}
 
 	return options

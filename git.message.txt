@@ -1,1 +1,1 @@
-Resolved issue with orderby with more than one field
+Start of timeout support. Default is now 30 seconds.

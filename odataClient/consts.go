@@ -33,6 +33,7 @@ const (
 	SKIP                = `$skip`
 	QUOTE               = `quote`
 	QUOTED              = `quoted`
+	TIMEOUT             = `timeout`
 	TOP                 = `$top`
 	TRUE                = `true`
 	UNEXPECTED_ERROR    = `unexpected error`
